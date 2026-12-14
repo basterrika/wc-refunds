@@ -19,6 +19,9 @@ use Automattic\WooCommerce\Utilities\FeaturesUtil;
 
 defined('ABSPATH') || exit;
 
+require_once __DIR__ . '/core/options.php';
+require_once __DIR__ . '/core/eligibility.php';
+
 add_action('before_woocommerce_init', static function(): void {
     FeaturesUtil::declare_compatibility('custom_order_tables', __FILE__);
 });

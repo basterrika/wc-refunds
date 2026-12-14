@@ -4,8 +4,6 @@ defined('ABSPATH') || exit;
 
 class WC_Refunds_Settings extends WC_Settings_Page {
 
-    private const int MAX_WINDOW_DAYS = 3650;
-
     public function __construct() {
         $this->id = 'wc_refunds';
         $this->label = __('Refunds', 'wc-refunds');
@@ -17,8 +15,11 @@ class WC_Refunds_Settings extends WC_Settings_Page {
     }
 
     protected function get_settings_for_default_section(): array {
+        $defaults = wc_refunds_get_option_defaults();
+        wp_prime_option_caches(array_keys($defaults));
+
         $statuses = [];
-        foreach (wc_get_is_paid_statuses() as $status) {
+        foreach ($defaults['wc_refunds_order_statuses'] as $status) {
             $statuses[$status] = wc_get_order_status_name($status);
         }
 
@@ -33,7 +34,7 @@ class WC_Refunds_Settings extends WC_Settings_Page {
                 'id' => 'wc_refunds_my_account',
                 'type' => 'checkbox',
                 'checkboxgroup' => 'start',
-                'default' => 'no',
+                'default' => $defaults['wc_refunds_my_account'],
                 'autoload' => false,
             ],
             [
@@ -41,7 +42,7 @@ class WC_Refunds_Settings extends WC_Settings_Page {
                 'id' => 'wc_refunds_guest_form',
                 'type' => 'checkbox',
                 'checkboxgroup' => 'end',
-                'default' => 'no',
+                'default' => $defaults['wc_refunds_guest_form'],
                 'autoload' => false,
             ],
             [
@@ -49,8 +50,13 @@ class WC_Refunds_Settings extends WC_Settings_Page {
                 'desc' => __('The request window starts on the payment date.', 'wc-refunds'),
                 'id' => 'wc_refunds_window_days',
                 'type' => 'number',
-                'default' => '30',
-                'custom_attributes' => ['min' => 1, 'max' => self::MAX_WINDOW_DAYS, 'step' => 1, 'required' => 'required'],
+                'default' => $defaults['wc_refunds_window_days'],
+                'custom_attributes' => [
+                    'min' => 1,
+                    'max' => WC_REFUNDS_MAX_WINDOW_DAYS,
+                    'step' => 1,
+                    'required' => 'required'
+                ],
                 'autoload' => false,
             ],
             [
@@ -60,7 +66,7 @@ class WC_Refunds_Settings extends WC_Settings_Page {
                 'type' => 'wc_refunds_order_statuses',
                 'is_option' => !empty($statuses),
                 'options' => $statuses,
-                'default' => array_keys($statuses),
+                'default' => $defaults['wc_refunds_order_statuses'],
                 'autoload' => false,
             ],
             [
@@ -68,7 +74,7 @@ class WC_Refunds_Settings extends WC_Settings_Page {
                 'desc' => __('Allow requests for individual items', 'wc-refunds'),
                 'id' => 'wc_refunds_partial',
                 'type' => 'checkbox',
-                'default' => 'no',
+                'default' => $defaults['wc_refunds_partial'],
                 'autoload' => false,
             ],
             ['type' => 'sectionend'],
@@ -76,21 +82,14 @@ class WC_Refunds_Settings extends WC_Settings_Page {
     }
 
     public function sanitize_window_days($value): ?int {
-        if (is_string($value) && ctype_digit($value)) {
-            $value = ltrim($value, '0');
-        }
+        $days = wc_refunds_parse_window_days($value);
 
-        $days = filter_var($value, FILTER_VALIDATE_INT, [
-            'options' => ['min_range' => 1, 'max_range' => self::MAX_WINDOW_DAYS],
-        ]);
-
-        if ($days === false) {
+        if ($days === null) {
             WC_Admin_Settings::add_error(sprintf(
+                /* translators: %d: Maximum number of days allowed for refund requests. */
                 __('Enter a whole number of days between 1 and %d.', 'wc-refunds'),
-                self::MAX_WINDOW_DAYS
+                WC_REFUNDS_MAX_WINDOW_DAYS
             ));
-
-            return null;
         }
 
         return $days;
