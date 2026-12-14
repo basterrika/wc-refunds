@@ -15,4 +15,19 @@
  * WC tested up to: 11.3
  */
 
+use Automattic\WooCommerce\Utilities\FeaturesUtil;
+
 defined('ABSPATH') || exit;
+
+add_action('before_woocommerce_init', static function(): void {
+    FeaturesUtil::declare_compatibility('custom_order_tables', __FILE__);
+});
+
+add_filter('woocommerce_get_settings_pages', static function(array $pages): array {
+    if (is_wc_admin_settings_page()) {
+        require_once __DIR__ . '/admin/class-settings.php';
+        $pages[] = new WC_Refunds_Settings();
+    }
+
+    return $pages;
+});
