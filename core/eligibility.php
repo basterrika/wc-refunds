@@ -14,6 +14,10 @@ function wc_refunds_check_eligibility(WC_Order $order, string $method): true|WP_
         return new WP_Error('wc_refunds_method_disabled', __('This refund request method is unavailable.', 'wc-refunds'));
     }
 
+    if (wc_refunds_get_pending_request($order)) {
+        return new WP_Error('wc_refunds_request_pending', __('A refund request is already pending for this order.', 'wc-refunds'));
+    }
+
     if (!$order->get_id() || !$order->is_paid() || !$order->has_status($options['order_statuses'])) {
         return new WP_Error('wc_refunds_ineligible_order', __('This order is not eligible for a refund request.', 'wc-refunds'));
     }

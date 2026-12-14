@@ -77,6 +77,15 @@ class WC_Refunds_Settings extends WC_Settings_Page {
                 'default' => $defaults['wc_refunds_partial'],
                 'autoload' => false,
             ],
+            [
+                'title' => __('Order status after request', 'wc-refunds'),
+                'desc' => __('A custom status can help a returns service find orders. Changing it may affect downloads and other automations.', 'wc-refunds'),
+                'id' => 'wc_refunds_request_status',
+                'type' => 'select',
+                'options' => ['' => __('Keep current status', 'wc-refunds')] + wc_refunds_get_request_statuses(),
+                'default' => $defaults['wc_refunds_request_status'],
+                'autoload' => false,
+            ],
             ['type' => 'sectionend'],
         ];
     }

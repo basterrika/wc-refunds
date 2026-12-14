@@ -9,8 +9,9 @@ function wc_refunds_get_option_defaults(): array {
         'wc_refunds_my_account' => 'no',
         'wc_refunds_guest_form' => 'no',
         'wc_refunds_window_days' => '30',
-        'wc_refunds_order_statuses' => wc_get_is_paid_statuses(),
+        'wc_refunds_order_statuses' => array_values(array_diff(wc_get_is_paid_statuses(), ['refund-requested'])),
         'wc_refunds_partial' => 'no',
+        'wc_refunds_request_status' => '',
     ];
 }
 
@@ -39,6 +40,7 @@ function wc_refunds_get_options(): array {
         'window_days' => wc_refunds_parse_window_days($values['wc_refunds_window_days']) ?? 0,
         'order_statuses' => $eligible,
         'partial' => $values['wc_refunds_partial'] === 'yes',
+        'request_status' => is_string($values['wc_refunds_request_status']) ? $values['wc_refunds_request_status'] : '',
     ];
 }
 
