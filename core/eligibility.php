@@ -7,8 +7,8 @@ defined('ABSPATH') || exit;
  *
  * @param 'my_account'|'guest_form' $method The request method used by the caller.
  */
-function wc_refunds_check_eligibility(WC_Order $order, string $method): true|WP_Error {
-    $options = wc_refunds_get_options();
+function wc_refunds_check_eligibility(WC_Order $order, string $method, ?array $options = null): true|WP_Error {
+    $options ??= wc_refunds_get_options();
 
     if (empty($options['methods'][$method])) {
         return new WP_Error('wc_refunds_method_disabled', __('This refund request method is unavailable.', 'wc-refunds'));

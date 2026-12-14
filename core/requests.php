@@ -15,6 +15,12 @@ function wc_refunds_get_pending_request(WC_Order $order): ?array {
     return null;
 }
 
+function wc_refunds_request_is_saved(WC_Order $order, string $request_id): bool {
+    $order->read_meta_data(true);
+
+    return (wc_refunds_get_pending_request($order)['id'] ?? null) === $request_id;
+}
+
 function wc_refunds_get_fresh_order(int $order_id): ?WC_Order {
     if ($order_id <= 0) {
         return null;
@@ -48,8 +54,10 @@ function wc_refunds_get_fresh_order(int $order_id): ?WC_Order {
  *
  * @param 'my_account'|'guest_form' $method The verified request method.
  * @param array<int, int|string>|null $items Quantities by order item ID, or null for the full remaining order.
+ * @param int|null $customer_id When supplied, recheck ownership after acquiring the lock.
+ * @param string|null $selection_hash The refundable quantities and balance shown to the customer.
  */
-function wc_refunds_create_request(int $order_id, string $method, ?array $items = null): array|WP_Error {
+function wc_refunds_create_request(int $order_id, string $method, ?array $items = null, ?int $customer_id = null, ?string $selection_hash = null): array|WP_Error {
     require_once ABSPATH . 'wp-admin/includes/class-wp-upgrader.php';
 
     $lock = 'wc_refunds_request_' . $order_id;
@@ -61,7 +69,7 @@ function wc_refunds_create_request(int $order_id, string $method, ?array $items 
     try {
         $order = wc_refunds_get_fresh_order($order_id);
 
-        if (!$order) {
+        if (!$order || ($customer_id !== null && $order->get_customer_id('edit') !== $customer_id)) {
             return new WP_Error('wc_refunds_invalid_order', __('Invalid order.', 'wc-refunds'));
         }
 
@@ -69,18 +77,16 @@ function wc_refunds_create_request(int $order_id, string $method, ?array $items 
         wp_cache_delete_multiple([$prefix . 'total_refunded' . $order_id, $prefix . 'refund_ids' . $order_id], 'orders');
         $order->read_meta_data(true);
 
-        $eligible = wc_refunds_check_eligibility($order, $method);
+        $options = wc_refunds_get_options();
+        $eligible = wc_refunds_check_eligibility($order, $method, $options);
+
         if (is_wp_error($eligible)) {
             return $eligible;
         }
 
-        $options = wc_refunds_get_options();
         if ($items !== null) {
-            if (!$options['partial']) {
-                return new WP_Error('wc_refunds_partial_disabled', __('Partial refund requests are unavailable.', 'wc-refunds'));
-            }
+            $items = wc_refunds_validate_request_items($order, $items, $method === 'my_account' ? $selection_hash : null, $options['partial']);
 
-            $items = wc_refunds_validate_request_items($order, $items);
             if (is_wp_error($items)) {
                 return $items;
             }
@@ -97,13 +103,29 @@ function wc_refunds_create_request(int $order_id, string $method, ?array $items 
 
         // Status listeners must be able to read the request as soon as the order changes.
         $order->add_meta_data('_wc_refunds_request', $request);
-        $order->save_meta_data();
-        $order->read_meta_data(true);
-        $pending = wc_refunds_get_pending_request($order);
 
-        if (($pending['id'] ?? null) !== $request['id']) {
-            return new WP_Error('wc_refunds_save_failed', __('Unable to save the refund request. Please try again.', 'wc-refunds'));
+        try {
+            $order->save_meta_data();
+
+            if (!wc_refunds_request_is_saved($order, $request['id'])) {
+                return new WP_Error('wc_refunds_save_failed', __('Unable to save the refund request. Please try again.', 'wc-refunds'));
+            }
         }
+        catch (Throwable $exception) {
+            // A hook can throw after the write. Verify the stored request without writing it again.
+            $order = wc_refunds_get_fresh_order($order_id);
+
+            if (!$order || !wc_refunds_request_is_saved($order, $request['id'])) {
+                throw $exception;
+            }
+
+            wc_refunds_log_request_error($order_id, 'Refund request confirmed after a save exception.', $exception);
+        }
+    }
+    catch (Throwable $exception) {
+        wc_refunds_log_request_error($order_id, 'Refund request failed.', $exception);
+
+        return new WP_Error('wc_refunds_save_failed', __('Unable to confirm your refund request. Check your order before trying again.', 'wc-refunds'));
     }
     finally {
         WP_Upgrader::release_lock($lock);
@@ -157,14 +179,90 @@ function wc_refunds_log_request_error(int $order_id, string $message, Throwable 
     ]);
 }
 
-function wc_refunds_validate_request_items(WC_Order $order, array $items): array|WP_Error {
+function wc_refunds_get_refundable_items(WC_Order $order, array $refunds): array {
+    // Calling get_qty_refunded_for_item() for each line can reload the same refunds on HPOS.
+    $refunded = [];
+    $credits = [];
+
+    foreach ($refunds as $refund) {
+        foreach ($refund->get_items() as $item) {
+            $id = absint($item->get_meta('_refunded_item_id'));
+            $refunded[$id] = ($refunded[$id] ?? 0) + $item->get_quantity();
+            $credits[$id] = ($credits[$id] ?? 0) + (float)$item->get_total() + (float)$item->get_total_tax();
+        }
+    }
+
+    $lines = $order->get_items();
+    $remaining = [];
+    $can_request_full = true;
+    $decimals = wc_get_price_decimals();
+
+    foreach ($lines as $id => $item) {
+        $balance = (float)$item->get_total() + (float)$item->get_total_tax() + ($credits[$id] ?? 0);
+        $quantity = $item->get_quantity() - abs($refunded[$id] ?? 0);
+
+        if ((float)wc_format_decimal($balance, $decimals) <= 0) {
+            continue;
+        }
+
+        if ($quantity < 1 || !apply_filters('woocommerce_order_item_visible', true, $item)) {
+            $can_request_full = false;
+            continue;
+        }
+
+        $remaining[$id] = (int)$quantity;
+
+        if ($remaining[$id] < $quantity) {
+            $can_request_full = false;
+        }
+    }
+
+    return [
+        'lines' => $lines,
+        'remaining' => $remaining,
+        'can_request_full' => $can_request_full
+    ];
+}
+
+function wc_refunds_get_selection_hash(WC_Order $order, array $available): string {
+    $items = [];
+    $store = WC_Data_Store::load('order-item');
+
+    foreach ($available['remaining'] as $id => $quantity) {
+        $item = $available['lines'][$id];
+
+        // The item object can retain old customizations after we refresh the metadata cache.
+        $meta = $store->get_metadata($id, '', false);
+        $items[$id] = [
+            $quantity,
+            $item->get_product_id('edit'),
+            $item->get_variation_id('edit'),
+            $item->get_name('edit'),
+            array_filter($meta, static fn($key) => !str_starts_with($key, '_'), ARRAY_FILTER_USE_KEY)
+        ];
+    }
+
+    ksort($items);
+
+    return wp_hash(wp_json_encode([
+        $order->get_id(),
+        $order->get_currency(),
+        $order->get_remaining_refund_amount(),
+        $items,
+        $available['can_request_full']
+    ]));
+}
+
+function wc_refunds_validate_request_items(WC_Order $order, array $items, ?string $selection_hash = null, ?bool $partial = null): array|WP_Error|null {
     if (!$items) {
         return new WP_Error('wc_refunds_no_items', __('Select at least one item.', 'wc-refunds'));
     }
 
     // Line quantities can be cached independently of the order and its refunds.
     $ids = [];
-    foreach ([$order, ...$order->get_refunds()] as $source) {
+    $refunds = $order->get_refunds();
+
+    foreach ([$order, ...$refunds] as $source) {
         wp_cache_delete('order-items-' . $source->get_id(), 'orders');
         $store = $source->get_data_store();
         $line_ids = $store->has_callable('get_item_ids')
@@ -178,15 +276,31 @@ function wc_refunds_validate_request_items(WC_Order $order, array $items): array
         update_meta_cache('order_item', $ids);
     }
 
-    $lines = $order->get_items();
+    $available = wc_refunds_get_refundable_items($order, $refunds);
+
+    return wc_refunds_validate_selection($order, $items, $available, $selection_hash, $partial ?? wc_refunds_get_options()['partial']);
+}
+
+function wc_refunds_validate_selection(WC_Order $order, array $items, array $available, ?string $selection_hash, bool $partial): array|WP_Error|null {
+    // A refund made during review could otherwise turn a partial selection into a full request.
+    if ($selection_hash !== null && !hash_equals(wc_refunds_get_selection_hash($order, $available), $selection_hash)) {
+        return new WP_Error('wc_refunds_order_changed', __('This order has changed. Please review the items and quantities again.', 'wc-refunds'));
+    }
+
+    if (!$items) {
+        return new WP_Error('wc_refunds_no_items', __('Select at least one item.', 'wc-refunds'));
+    }
+
     foreach ($items as $id => $quantity) {
-        if (!isset($lines[$id]) || (!is_int($quantity) && !is_string($quantity))) {
+        if (!isset($available['lines'][$id]) || (!is_int($quantity) && !is_string($quantity))) {
             return new WP_Error('wc_refunds_invalid_item', __('Invalid order item or quantity.', 'wc-refunds'));
         }
 
-        $remaining = $lines[$id]->get_quantity() - abs($order->get_qty_refunded_for_item($id));
         $quantity = filter_var($quantity, FILTER_VALIDATE_INT, [
-            'options' => ['min_range' => 1, 'max_range' => $remaining],
+            'options' => [
+                'min_range' => 1,
+                'max_range' => $available['remaining'][$id] ?? 0
+            ],
         ]);
 
         if ($quantity === false) {
@@ -194,6 +308,15 @@ function wc_refunds_validate_request_items(WC_Order $order, array $items): array
         }
 
         $items[$id] = $quantity;
+    }
+
+    // Only the account review explicitly offers the full balance, including shipping.
+    if ($selection_hash !== null && $available['can_request_full'] && $items == $available['remaining']) {
+        return null;
+    }
+
+    if (!$partial) {
+        return new WP_Error('wc_refunds_partial_disabled', __('Select all items and quantities to request a refund for this order.', 'wc-refunds'));
     }
 
     return $items;

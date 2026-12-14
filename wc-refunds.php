@@ -28,6 +28,20 @@ add_action('before_woocommerce_init', static function(): void {
     FeaturesUtil::declare_compatibility('custom_order_tables', __FILE__);
 });
 
+add_action('template_redirect', static function(): void {
+    if (!get_query_var('view-order') || !is_user_logged_in() || !function_exists('WC')) {
+        return;
+    }
+
+    if (WC()->query->get_current_endpoint() !== 'view-order' || !is_account_page()) {
+        return;
+    }
+
+    require_once __DIR__ . '/frontend/my-account.php';
+
+    wc_refunds_setup_account_order();
+});
+
 add_filter('woocommerce_get_settings_pages', static function(array $pages): array {
     if (is_wc_admin_settings_page()) {
         require_once __DIR__ . '/admin/class-settings.php';
