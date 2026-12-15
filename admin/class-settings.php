@@ -19,6 +19,7 @@ class WC_Refunds_Settings extends WC_Settings_Page {
         wp_prime_option_caches(array_keys($defaults));
 
         $statuses = [];
+
         foreach ($defaults['wc_refunds_order_statuses'] as $status) {
             $statuses[$status] = wc_get_order_status_name($status);
         }
@@ -107,6 +108,7 @@ class WC_Refunds_Settings extends WC_Settings_Page {
     public function output_order_statuses(array $field): void {
         $checkboxes = [];
         $options = $field['options'];
+
         foreach ($options as $status => $label) {
             $checkboxes[] = [
                 'title' => $status === array_key_first($options) ? $field['title'] : '',

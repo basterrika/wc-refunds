@@ -14,7 +14,14 @@ function wc_refunds_check_eligibility(WC_Order $order, string $method, ?array $o
         return new WP_Error('wc_refunds_method_disabled', __('This refund request method is unavailable.', 'wc-refunds'));
     }
 
-    if (wc_refunds_get_pending_request($order)) {
+    $pending = wc_refunds_get_pending_request($order);
+
+    if ($pending) {
+        // A refund recorded while the plugin was inactive missed the WooCommerce hook.
+        if ((float)$order->get_total_refunded() > 0 && wc_refunds_get_request_progress($order, $pending)['complete']) {
+            wc_refunds_queue_resolution($order, $pending['id']);
+        }
+
         return new WP_Error('wc_refunds_request_pending', __('A refund request is already pending for this order.', 'wc-refunds'));
     }
 

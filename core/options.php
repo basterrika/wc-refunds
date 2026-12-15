@@ -20,12 +20,14 @@ function wc_refunds_get_options(): array {
     wp_prime_option_caches(array_keys($defaults));
 
     $values = [];
+
     foreach ($defaults as $key => $default) {
         $values[$key] = get_option($key, $default);
     }
 
     $statuses = $values['wc_refunds_order_statuses'];
     $eligible = [];
+
     foreach ($defaults['wc_refunds_order_statuses'] as $status) {
         if (is_array($statuses) && in_array($status, $statuses, true)) {
             $eligible[] = $status;
