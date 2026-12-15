@@ -58,7 +58,8 @@ function wc_refunds_setup_account_order(): void {
         }
     }
     else {
-        $step = filter_input(INPUT_GET, 'request-refund', FILTER_VALIDATE_INT) === 1 ? 'select' : 'view';
+        $select = get_query_var('wc_refunds_select') || filter_input(INPUT_GET, 'request-refund') === '';
+        $step = $select ? 'select' : 'view';
 
         if ($step === 'select') {
             $items = filter_input(INPUT_GET, 'wc_refunds_items', FILTER_VALIDATE_INT, FILTER_REQUIRE_ARRAY) ?: [];
@@ -119,7 +120,7 @@ function wc_refunds_show_account_form(WC_Order $order, string $step = 'view', ar
         return;
     }
 
-    $url = add_query_arg('request-refund', '1', $order->get_view_order_url());
+    $url = wc_get_endpoint_url('request-refund', '', $order->get_view_order_url());
 
     if ($step === 'view') {
         echo '<p><a href="' . esc_url($url) . '">' . esc_html__('Request a refund', 'wc-refunds') . '</a></p>';

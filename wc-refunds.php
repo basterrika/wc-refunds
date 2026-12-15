@@ -32,6 +32,15 @@ add_action('before_woocommerce_init', static function(): void {
     FeaturesUtil::declare_compatibility('custom_order_tables', __FILE__);
 });
 
+add_action('parse_request', static function(WP $wp): void {
+    $value = $wp->query_vars['view-order'] ?? null;
+
+    if (is_string($value) && preg_match('~^([1-9][0-9]*)/request-refund/?$~D', $value, $matches)) {
+        $wp->query_vars['view-order'] = $matches[1];
+        $wp->query_vars['wc_refunds_select'] = true;
+    }
+});
+
 add_action('template_redirect', static function(): void {
     if (!get_query_var('view-order') || !is_user_logged_in() || !function_exists('WC')) {
         return;
